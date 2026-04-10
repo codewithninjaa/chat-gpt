@@ -1,11 +1,109 @@
 const { Server } = require("socket.io");
+const cookie=require('cookie')
+const jwt=require('jsonwebtoken');
+const userModel = require("../models/user.model");
+const aiService=require("../service/ai.service");
+const messageModel=require("../models/message.model");
+const {createMemory,queryMemory}=require("../service/vector.service");
 
-async function initSocketServer(httpServer){
+
+ function initSocketServer(httpServer){
     const io = new Server( httpServer,{ /* options */ });
+
+
+    io.use(async(socket,next)=>{
+        const cookies=cookie.parse(socket.handshake.headers?.cookie || "");
+
+        if(!cookies.token){
+            return next(new Error("no token provided"));
+        }
+        console.log('socket connection cookies',cookies)
+        try{
+             const decoded=jwt.verify(cookies.token,process.env.JWT_SECRET);
+             const user= await userModel.findById(decoded.id);
+             socket.user=user;
+             next();
+        }catch(err){
+           next(new Error("Authentication Error:invalid token"))
+        }
+
+
+    })
 
 io.on("connection", (socket) => {
   console.log("new socket connection",socket.id);
+  console.log("new socket connection",socket.user);
+
+  socket.on("ai-message",async(messagePayload)=>{
+    console.log(messagePayload)
+    try {
+    if (typeof messagePayload === "string") {
+      messagePayload = JSON.parse(messagePayload);
+    }
+  } catch (err) {
+    console.log("❌ Invalid JSON payload");
+    return;
+  }
+
+
+    await messageModel.create({
+        chat:messagePayload.chat,
+        user:socket.user._id,
+        content:messagePayload.content,
+        role:"user"
+    })
+
+
+    const vectors= await aiService.generateVector(messagePayload.content);
+    console.log(vectors);
+    console.log(vectors.length);
+
+    // Add validation before upsert
+if (!vectors || vectors.length === 0) {
+    console.error("❌ No vectors generated");
+    return;
+}
+    await createMemory({
+        vectors,
+        messageId:"1234",
+        metadata:{
+            chat:messagePayload.chat,
+            user:socket.user._id
+        }
+    })
+
+    const chatHistory = await messageModel
+  .find({ chat: messagePayload.chat })
+  .sort({ createdAt: -1 })
+  .limit(4)
+  .lean();
+
+chatHistory.reverse();
+    
+
+    const response=await aiService.generateResponse(chatHistory.map(items=>{
+        return{
+            role:items.role,
+            parts:[{text:items.content}]
+        }
+    }))
+console.log(response);
+
+    await messageModel.create({
+        chat:messagePayload.chat,
+        user:socket.user._id,
+        content:response,
+        role:"user"
+    })
+
+    socket.emit("ai-response",{
+        content:response,
+        chat:messagePayload.chat
+    })
+})
+
 });
+
 
 }
 

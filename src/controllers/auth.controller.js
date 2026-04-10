@@ -69,6 +69,7 @@ async function loginUser(req,res){
 
     res.status(201).json({
         message:"user logged in successfully",
+        token,
         user:{
             email,
             name:user.fullName,

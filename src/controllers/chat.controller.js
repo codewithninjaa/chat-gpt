@@ -11,6 +11,7 @@ async function createChat(req,res){
 
     });
 
+
     res.status(201).json({
         message:"chat created successfully",
         _id:chat._id,
@@ -19,6 +20,7 @@ async function createChat(req,res){
         user:chat.user,
         name:user.fullName
     })
+    console.log("createChat API called");
 }
 
 module.exports={createChat}
